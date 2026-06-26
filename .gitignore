@@ -1,0 +1,50 @@
+﻿# ─── Node / dashboard ────────────────────────────────────────────────────────
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.env
+dashboard/.env.local
+dashboard/.env.*.local
+
+# ─── Python services ─────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.uv/
+*.egg-info/
+dist/
+build/
+
+# ─── Environment / secrets ───────────────────────────────────────────────────
+.env
+.env.local
+*.env
+
+# ─── OS / editor ─────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.code-workspace
+
+# ─── Test / coverage ─────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# ─── Ruff / lint cache ───────────────────────────────────────────────────────
+.ruff_cache/
+
+# ─── Database (local SQLite dev db) ──────────────────────────────────────────
+*.db
+*.sqlite3
+
+# ─── Logs ────────────────────────────────────────────────────────────────────
+*.log
+
+# ─── Maintainer-only scripts (per AGENTS.md) ────────────────────────────────
+build_dataset.py
