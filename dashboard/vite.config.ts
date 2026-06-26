@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 8501,
+    host: "0.0.0.0",   // bind all interfaces — reachable from backend services
+    strictPort: true,   // fail if 8501 is already taken, never silently remap
     proxy: {
       // Proxy API calls during local dev so no CORS issues
       "/api/findings": {
