@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import type { Finding, AlertLog, Severity } from "../types";
-import { SEVERITY_COLORS, SEVERITY_BG, SEVERITY_ORDER } from "../types";
+import { SEVERITY_COLORS, SEVERITY_BG, SEVERITY_ORDER, alertStatusDisplay } from "../types";
+import { sendAlerts, dispatchAll } from "../api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -61,12 +62,9 @@ function SeverityBadge({ severity }: { severity: Severity }) {
   );
 }
 
-function onSendFollowUp(row: CommRow) {
-  alert(
-    `Follow-up queued for ${row.finding.company} — ${row.finding.product}\n` +
-      `Channel: ${row.finding.alert.channel}\n` +
-      `Gap: ${row.finding.gap}`
-  );
+/** Stable per-finding key used to track in-flight sends. */
+function findingKey(f: Finding): string {
+  return `${f.partner_id}:${f.product_id}:${f.regulation}`;
 }
 
 // ─── Sortable column header ────────────────────────────────────────────────────
@@ -209,12 +207,16 @@ function CompanyGroupRow({
   onToggle,
   sortKey,
   sortDir,
+  onSend,
+  sendingKeys,
 }: {
   group: CompanyGroup;
   isOpen: boolean;
   onToggle: () => void;
   sortKey: SortKey;
   sortDir: SortDir;
+  onSend: (f: Finding) => void;
+  sendingKeys: Set<string>;
 }) {
   const sortedRows = useMemo(
     () => sortRows(group.rows, sortKey, sortDir),
@@ -300,28 +302,34 @@ function CompanyGroupRow({
 
               <td>
                 {row.alert ? (
-                  <span
-                    className={`alert-dot ${
-                      row.alert.status === "sent" ? "alert-sent" : "alert-failed"
-                    }`}
-                  >
-                    {row.alert.status === "sent" ? "✓ sent" : "✗ failed"}
-                  </span>
+                  (() => {
+                    const d = alertStatusDisplay(row.alert.status);
+                    return (
+                      <span className={`alert-dot ${d.cls}`}>
+                        {d.symbol} {d.label}
+                      </span>
+                    );
+                  })()
                 ) : (
                   <span className="alert-dot alert-none">not sent</span>
                 )}
               </td>
 
               <td>
-                {row.needsFollowUp && (
-                  <button
-                    className="btn-followup"
-                    onClick={() => onSendFollowUp(row)}
-                    title={`Send follow-up via ${f.alert.channel}`}
-                  >
-                    Send follow-up
-                  </button>
-                )}
+                {row.needsFollowUp &&
+                  (sendingKeys.has(findingKey(f)) ? (
+                    <button className="btn-followup" disabled>
+                      Sending…
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-followup"
+                      onClick={() => onSend(f)}
+                      title={`Send alert via ${f.alert.channel}`}
+                    >
+                      Send alert
+                    </button>
+                  ))}
               </td>
             </tr>
           );
@@ -335,16 +343,60 @@ function CompanyGroupRow({
 interface CommunicationTrackerProps {
   findings: Finding[];
   alertMap: Map<string, AlertLog>;
+  /** Called after alerts are sent so the audit log can refresh. */
+  onAlertsSent: () => void;
 }
 
 export function CommunicationTracker({
   findings,
   alertMap,
+  onAlertsSent,
 }: CommunicationTrackerProps) {
   const [sortKey, setSortKey] = useState<SortKey>("severity");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   // Set of open partner_ids — all open by default
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
+  // product/regulation keys currently being sent
+  const [sendingKeys, setSendingKeys] = useState<Set<string>>(() => new Set());
+  const [dispatching, setDispatching] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function handleSend(f: Finding) {
+    const key = findingKey(f);
+    setSendingKeys((prev) => new Set(prev).add(key));
+    setNotice(null);
+    try {
+      const [delivery] = await sendAlerts([f]);
+      setNotice(
+        delivery
+          ? `Alert to ${f.company} via ${delivery.channel}: ${delivery.status}`
+          : `Alert sent to ${f.company}.`
+      );
+      onAlertsSent();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Failed to send alert.");
+    } finally {
+      setSendingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  }
+
+  async function handleNotifyAll() {
+    setDispatching(true);
+    setNotice(null);
+    try {
+      const deliveries = await dispatchAll();
+      setNotice(`Dispatched ${deliveries.length} alert${deliveries.length !== 1 ? "s" : ""}.`);
+      onAlertsSent();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Failed to dispatch alerts.");
+    } finally {
+      setDispatching(false);
+    }
+  }
 
   function handleSort(key: SortKey) {
     if (key === sortKey) {
@@ -395,11 +447,21 @@ export function CommunicationTracker({
           </span>
         )}
         <div className="ct-expand-btns">
+          <button
+            className="btn-refresh"
+            onClick={handleNotifyAll}
+            disabled={dispatching}
+            title="Run /dispatch — send an alert for every current finding"
+          >
+            {dispatching ? "Notifying…" : "Notify all"}
+          </button>
           <button className="btn-clear" onClick={allOpen ? collapseAll : expandAll}>
             {allOpen ? "Collapse all" : "Expand all"}
           </button>
         </div>
       </div>
+
+      {notice && <div className="ct-notice">{notice}</div>}
 
       <div className="table-wrapper">
         <table className="findings-table comm-table">
@@ -449,6 +511,8 @@ export function CommunicationTracker({
                 onToggle={() => toggleGroup(group.partnerId)}
                 sortKey={sortKey}
                 sortDir={sortDir}
+                onSend={handleSend}
+                sendingKeys={sendingKeys}
               />
             ))}
           </tbody>

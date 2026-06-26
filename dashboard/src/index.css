@@ -105,6 +105,17 @@ a:hover { text-decoration: underline; }
   transition: background 0.1s;
 }
 .btn-refresh:hover { background: var(--border); }
+.btn-refresh:disabled { opacity: 0.6; cursor: default; }
+
+.header-action-msg {
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.7rem;
+  border-radius: 6px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.78rem;
+}
 
 .header-meta {
   margin-top: 6px;
@@ -295,8 +306,20 @@ a:hover { text-decoration: underline; }
   font-size: 0.8rem;
 }
 .alert-sent { color: #16a34a; }
+.alert-simulated { color: #2563eb; }
 .alert-failed { color: var(--sev-high); }
 .alert-none { color: var(--border); }
+
+/* Inline notice shown after sending alerts from the Communication Tracker */
+.ct-notice {
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.8rem;
+}
 
 /* ─── Row detail panel ────────────────────────────────────────────────────────── */
 .row-detail {

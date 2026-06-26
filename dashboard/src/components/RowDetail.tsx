@@ -1,4 +1,5 @@
 import type { Finding, AlertLog } from "../types";
+import { alertStatusDisplay } from "../types";
 
 interface RowDetailProps {
   finding: Finding;
@@ -43,10 +44,9 @@ export function RowDetail({ finding: f, alertEntry }: RowDetailProps) {
           <pre className="detail-pre">{f.alert.message}</pre>
           {alertEntry && (
             <div className="alert-meta">
-              <span
-                className={`alert-dot ${alertEntry.status === "sent" ? "alert-sent" : "alert-failed"}`}
-              >
-                {alertEntry.status === "sent" ? "✓ sent" : "✗ failed"}
+              <span className={`alert-dot ${alertStatusDisplay(alertEntry.status).cls}`}>
+                {alertStatusDisplay(alertEntry.status).symbol}{" "}
+                {alertStatusDisplay(alertEntry.status).label}
               </span>
               <span className="alert-ts">
                 {new Date(alertEntry.sent_at).toLocaleString()}

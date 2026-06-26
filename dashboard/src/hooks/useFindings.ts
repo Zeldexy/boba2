@@ -10,6 +10,8 @@ export interface UseFindingsResult {
   error: string | null;
   refresh: () => void;
   lastFetched: Date | null;
+  /** Replace the table contents from an external source (e.g. POST /refresh). */
+  applyFindings: (data: Finding[]) => void;
 }
 
 export function useFindings(): UseFindingsResult {
@@ -20,6 +22,13 @@ export function useFindings(): UseFindingsResult {
   const [tick, setTick] = useState(0);
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
+
+  const applyFindings = useCallback((data: Finding[]) => {
+    setFindings(data);
+    setError(null);
+    setLoading(false);
+    setLastFetched(new Date());
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,5 +59,5 @@ export function useFindings(): UseFindingsResult {
     return () => clearInterval(id);
   }, [refresh]);
 
-  return { findings, loading, error, refresh, lastFetched };
+  return { findings, loading, error, refresh, lastFetched, applyFindings };
 }

@@ -9,6 +9,10 @@ interface LivenessState {
 
 interface HeaderProps {
   onRefresh: () => void;
+  /** Returns a status message to display. POST /test-email. */
+  onTestEmail: () => Promise<string>;
+  /** Returns a status message to display. POST /refresh — live refresh + summary email. */
+  onRefreshAll: () => Promise<string>;
   lastFetched: Date | null;
   findingCount: number;
 }
@@ -42,13 +46,34 @@ function LiveDot({ ok }: { ok: boolean | null }) {
   );
 }
 
-export function Header({ onRefresh, lastFetched, findingCount }: HeaderProps) {
+export function Header({
+  onRefresh,
+  onTestEmail,
+  onRefreshAll,
+  lastFetched,
+  findingCount,
+}: HeaderProps) {
   const { session, setRole, availableKeys } = useSession();
 
   const [liveness, setLiveness] = useState<LivenessState>({
     assessment: null,
     alerting: null,
   });
+
+  const [busy, setBusy] = useState<null | "test" | "refresh">(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  async function runAction(kind: "test" | "refresh", fn: () => Promise<string>) {
+    setBusy(kind);
+    setActionMsg(null);
+    try {
+      setActionMsg(await fn());
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   useEffect(() => {
     Promise.all([pingAssessment(), pingAlerting()]).then(([a, b]) =>
@@ -114,8 +139,28 @@ export function Header({ onRefresh, lastFetched, findingCount }: HeaderProps) {
           <button className="btn-refresh" onClick={onRefresh} title="Refresh data">
             ↺ Refresh
           </button>
+
+          <button
+            className="btn-refresh"
+            onClick={() => runAction("test", onTestEmail)}
+            disabled={busy !== null}
+            title="Send a test email via the alerting service"
+          >
+            {busy === "test" ? "Sending…" : "✉ Test email"}
+          </button>
+
+          <button
+            className="btn-refresh"
+            onClick={() => runAction("refresh", onRefreshAll)}
+            disabled={busy !== null}
+            title="Live-refresh laws, re-assess, and email a summary"
+          >
+            {busy === "refresh" ? "Refreshing…" : "⟳ Refresh all"}
+          </button>
         </div>
       </div>
+
+      {actionMsg && <div className="header-action-msg">{actionMsg}</div>}
 
       <div className="header-meta">
         <span>

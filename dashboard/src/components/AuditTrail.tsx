@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AlertLog } from "../types";
+import { alertStatusDisplay } from "../types";
 
 interface AuditTrailProps {
   alerts: AlertLog[];
@@ -43,7 +44,9 @@ export function AuditTrail({ alerts, loading, error }: AuditTrailProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {alerts.map((a, i) => (
+                  {alerts.map((a, i) => {
+                    const d = alertStatusDisplay(a.status);
+                    return (
                     <tr key={`${a.finding_id}-${i}`}>
                       <td className="mono">{a.finding_id}</td>
                       <td>
@@ -53,10 +56,8 @@ export function AuditTrail({ alerts, loading, error }: AuditTrailProps) {
                         {new Date(a.sent_at).toLocaleString()}
                       </td>
                       <td>
-                        <span
-                          className={`alert-dot ${a.status === "sent" ? "alert-sent" : "alert-failed"}`}
-                        >
-                          {a.status === "sent" ? "✓ sent" : "✗ failed"}
+                        <span className={`alert-dot ${d.cls}`}>
+                          {d.symbol} {d.label}
                         </span>
                       </td>
                       <td className="cell-msg" title={a.message}>
@@ -65,7 +66,8 @@ export function AuditTrail({ alerts, loading, error }: AuditTrailProps) {
                           : a.message}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

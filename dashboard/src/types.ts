@@ -15,7 +15,14 @@ export interface Session {
 
 export type Severity = "high" | "medium" | "low";
 export type AlertChannel = "email" | "sms" | "whatsapp";
-export type AlertStatus = "sent" | "failed";
+/** "simulated" = a credential is intentionally missing — informational, NOT a failure. */
+export type AlertStatus = "sent" | "simulated" | "failed";
+export type ChangeType = "new" | "amendment" | "correction";
+
+export type RegulationFamily =
+  | "rohs" | "reach" | "weee" | "battery" | "ppwr" | "gpsr" | "red" | "espr"
+  | "toy_safety" | "mdr" | "pops" | "epr" | "energy_label" | "ecodesign"
+  | "cbam" | "f_gas" | "eudr" | "food_contact" | "clp" | "other";
 
 export interface AlertEmbed {
   channel: AlertChannel;
@@ -39,7 +46,7 @@ export interface Finding {
   alert: AlertEmbed;
 }
 
-/** One record from the alerting_service audit log. */
+/** One record from the alerting_service audit log (adapted from a backend Delivery). */
 export interface AlertLog {
   finding_id: string;
   partner_id: string;
@@ -47,6 +54,60 @@ export interface AlertLog {
   sent_at: string; // ISO datetime
   status: AlertStatus;
   message: string;
+}
+
+// ─── Backend wire types (mirror the API contract exactly) ─────────────────────
+
+/** Raw delivery record returned by POST /alerts, POST /dispatch, GET /alerts/log. */
+export interface Delivery {
+  product_id: string;
+  partner_id: string;
+  company: string;
+  sent_at: string; // ISO datetime
+  status: AlertStatus; // "sent" | "simulated" | "failed"
+  channel: AlertChannel;
+  to: string;
+  message: string;
+  sid: string | null;
+  error: string | null;
+  note: string | null;
+}
+
+/** Result of POST /refresh: live re-extraction + re-assessment + summary email. */
+export interface RefreshResult {
+  requirements_count: number;
+  findings_count: number;
+  email: Delivery;
+  findings: Finding[];
+}
+
+export interface RequirementScope {
+  categories: string[] | "all";
+  substances: string[];
+  markets: string[]; // ISO codes; "EU" = all 27
+  conditions: string;
+}
+
+/** A single regulatory requirement from the extraction service. */
+export interface Requirement {
+  update_id: string;
+  published_date: string; // YYYY-MM-DD
+  source: string;
+  source_url: string;
+  celex: string | null;
+  consolidation_date: string | null;
+  access_timestamp: string; // ISO datetime, UTC
+  regulation_family: RegulationFamily;
+  reference: string | null;
+  title: string;
+  summary: string | null;
+  change_type: ChangeType;
+  effective_date: string | null;
+  deadline_date: string | null;
+  severity: Severity;
+  action_required: string | null;
+  scope: RequirementScope;
+  corrects: string | null;
 }
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
@@ -68,3 +129,15 @@ export const SEVERITY_BG: Record<Severity, string> = {
   medium: "#fef3c7",
   low: "#f3f4f6",
 };
+
+/** How an alert delivery status should render. "simulated" is a success, not a failure. */
+export function alertStatusDisplay(status: AlertStatus): {
+  cls: string;
+  symbol: string;
+  label: string;
+} {
+  if (status === "failed") return { cls: "alert-failed", symbol: "✗", label: "failed" };
+  if (status === "simulated")
+    return { cls: "alert-sent alert-simulated", symbol: "✓", label: "simulated" };
+  return { cls: "alert-sent", symbol: "✓", label: "sent" };
+}

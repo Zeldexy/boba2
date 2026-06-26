@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import type { Finding, AlertLog, Severity } from "../types";
-import { SEVERITY_COLORS, SEVERITY_BG } from "../types";
+import { SEVERITY_COLORS, SEVERITY_BG, alertStatusDisplay } from "../types";
 import type { Partner, PartnerProduct } from "../data/partners.types";
 import { RowDetail } from "./RowDetail";
 
@@ -203,10 +203,10 @@ function ProductImpactGrid({
                       <td className="cell-alert">
                         {alertEntry ? (
                           <span
-                            className={`alert-dot ${alertEntry.status === "sent" ? "alert-sent" : "alert-failed"}`}
-                            title={`${alertEntry.channel} · ${alertEntry.sent_at}`}
+                            className={`alert-dot ${alertStatusDisplay(alertEntry.status).cls}`}
+                            title={`${alertEntry.channel} · ${alertEntry.status} · ${alertEntry.sent_at}`}
                           >
-                            {alertEntry.status === "sent" ? "✓" : "✗"}
+                            {alertStatusDisplay(alertEntry.status).symbol}
                           </span>
                         ) : (
                           <span className="alert-dot alert-none">–</span>

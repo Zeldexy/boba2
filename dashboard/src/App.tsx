@@ -2,7 +2,6 @@ import { useState, useMemo } from "react";
 import { useFindings } from "./hooks/useFindings";
 import { useAlerts } from "./hooks/useAlerts";
 import { usePartners } from "./hooks/usePartners";
-import { useSeededFindings } from "./hooks/useSeededFindings";
 import { Header } from "./components/Header";
 import { Sidebar, applyFilters } from "./components/Sidebar";
 import { FindingsTable } from "./components/FindingsTable";
@@ -11,6 +10,7 @@ import { CommunicationTracker } from "./components/CommunicationTracker";
 import { AdminPartnersTable } from "./components/AdminPartnersTable";
 import { CustomerView } from "./components/CustomerView";
 import { useSession } from "./context/SessionContext";
+import { sendTestEmail, refreshAll } from "./api";
 import type { Filters } from "./components/Sidebar";
 import type { AlertLog, Finding } from "./types";
 import { SEVERITY_ORDER } from "./types";
@@ -54,6 +54,7 @@ function AdminLayout({
   alerts,
   alertsLoading,
   alertsError,
+  onAlertsSent,
 }: {
   findings: Finding[];
   findingsLoading: boolean;
@@ -61,6 +62,7 @@ function AdminLayout({
   alerts: AlertLog[];
   alertsLoading: boolean;
   alertsError: string | null;
+  onAlertsSent: () => void;
 }) {
   const { partners } = usePartners();
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
@@ -133,7 +135,11 @@ function AdminLayout({
               />
             </>
           ) : activeTab === "comms" ? (
-            <CommunicationTracker findings={filtered} alertMap={alertMap} />
+            <CommunicationTracker
+              findings={filtered}
+              alertMap={alertMap}
+              onAlertsSent={onAlertsSent}
+            />
           ) : (
             <AdminPartnersTable partners={partners} />
           )}
@@ -209,28 +215,13 @@ export function App() {
   const { session } = useSession();
 
   const {
-    findings: apiFindings,
+    findings,
     loading: findingsLoading,
     error: findingsError,
     refresh,
     lastFetched,
+    applyFindings,
   } = useFindings();
-
-  const seededFindings = useSeededFindings();
-
-  // Merge: seeded gaps are always shown. When the live API returns the same gap
-  // (matching partner_id + product_id + gap text), the live entry wins (it has
-  // a real source_url, deadline, etc.) and the seeded duplicate is dropped.
-  const findings = useMemo(() => {
-    // Build a dedup key set from the live findings
-    const liveKeys = new Set(
-      apiFindings.map((f) => `${f.partner_id}:${f.product_id}:${f.gap.slice(0, 60)}`)
-    );
-    const dedupedSeeded = seededFindings.filter(
-      (f) => !liveKeys.has(`${f.partner_id}:${f.product_id}:${f.gap.slice(0, 60)}`)
-    );
-    return [...apiFindings, ...dedupedSeeded];
-  }, [apiFindings, seededFindings]);
 
   const {
     alerts,
@@ -244,6 +235,20 @@ export function App() {
     refreshAlerts();
   }
 
+  // Send a single test email via the alerting service (defaults to configured inbox).
+  async function handleTestEmail(): Promise<string> {
+    const d = await sendTestEmail();
+    return `Test email → ${d.to}: ${d.status}`;
+  }
+
+  // Live-refresh laws → re-assess → email summary, and update the table in place.
+  async function handleRefreshAll(): Promise<string> {
+    const data = await refreshAll();
+    applyFindings(data.findings);
+    refreshAlerts();
+    return `Refreshed ${data.findings_count} findings from ${data.requirements_count} requirements · emailed ${data.email.to}: ${data.email.status}`;
+  }
+
   // Count used in the header
   const headerCount =
     session.role === "admin"
@@ -254,6 +259,8 @@ export function App() {
     <div className="app-root">
       <Header
         onRefresh={handleRefresh}
+        onTestEmail={handleTestEmail}
+        onRefreshAll={handleRefreshAll}
         lastFetched={lastFetched}
         findingCount={headerCount}
       />
@@ -266,6 +273,7 @@ export function App() {
           alerts={alerts}
           alertsLoading={alertsLoading}
           alertsError={alertsError}
+          onAlertsSent={refreshAlerts}
         />
       ) : (
         <CustomerLayout
