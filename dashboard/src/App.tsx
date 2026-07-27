@@ -1,36 +1,28 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useFindings } from "./hooks/useFindings";
 import { useAlerts } from "./hooks/useAlerts";
-import { usePartners } from "./hooks/usePartners";
+import { useRequirements } from "./hooks/useRequirements";
 import { Header } from "./components/Header";
-import { Sidebar, applyFilters } from "./components/Sidebar";
+import { FilterBar, applyFilters, EMPTY_FILTERS } from "./components/FilterBar";
+import { StatStrip } from "./components/StatStrip";
 import { FindingsTable } from "./components/FindingsTable";
 import { AuditTrail } from "./components/AuditTrail";
 import { CommunicationTracker } from "./components/CommunicationTracker";
-import { AdminPartnersTable } from "./components/AdminPartnersTable";
+import { PartnerPortfolio } from "./components/PartnerPortfolio";
+import { RegulationsTable } from "./components/RegulationsTable";
 import { CustomerView } from "./components/CustomerView";
-import { useSession } from "./context/SessionContext";
-import { sendTestEmail, refreshAll } from "./api";
-import type { Filters } from "./components/Sidebar";
+import { Toast } from "./components/Toast";
+import type { ToastKind, ToastMessage } from "./components/Toast";
+import { useSession, buildSessionOptions } from "./context/SessionContext";
+import { sendTestEmail, notifyAll } from "./api";
+import { derivePortfolio, sortFindings } from "./portfolio";
+import type { PortfolioCompany } from "./portfolio";
+import type { Filters } from "./components/FilterBar";
 import type { AlertLog, Finding } from "./types";
-import { SEVERITY_ORDER } from "./types";
 
-const DEFAULT_FILTERS: Filters = {
-  companies: [],
-  severities: [],
-  regFamilies: [],
-  categories: [],
-  search: "",
-};
+const DEFAULT_FILTERS: Filters = EMPTY_FILTERS;
 
-function sortFindings(findings: Finding[]): Finding[] {
-  return [...findings].sort((a, b) => {
-    const da = a.deadline ?? "9999-12-31";
-    const db = b.deadline ?? "9999-12-31";
-    if (da !== db) return da < db ? -1 : 1;
-    return (SEVERITY_ORDER[a.severity] ?? 99) - (SEVERITY_ORDER[b.severity] ?? 99);
-  });
-}
+type AdminTab = "findings" | "comms" | "partners" | "regulations";
 
 // ─── Alert map builder (shared between both views) ────────────────────────────
 
@@ -45,89 +37,135 @@ function buildAlertMap(alerts: AlertLog[]): Map<string, AlertLog> {
   return m;
 }
 
+// ─── Empty state (backend returned 503 / no assessment run yet) ───────────────
+
+function EmptyStore({
+  onPopulate,
+  busy,
+}: {
+  onPopulate: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="empty-state empty-store">
+      <h2 className="empty-store-title">No compliance findings stored yet</h2>
+      <p className="muted">
+        The assessment store is empty. Run the pipeline to fetch live EU law,
+        re-assess the portfolio, and notify affected companies.
+      </p>
+      <button
+        className="btn-refresh btn-primary btn-inline"
+        onClick={onPopulate}
+        disabled={busy}
+      >
+        {busy ? (
+          <>
+            <span className="spinner" aria-hidden="true" /> Notifying…
+          </>
+        ) : (
+          "📣 Notify all"
+        )}
+      </button>
+    </div>
+  );
+}
+
 // ─── Admin layout ─────────────────────────────────────────────────────────────
 
 function AdminLayout({
   findings,
   findingsLoading,
-  findingsError,
+  findingsEmpty,
   alerts,
   alertsLoading,
   alertsError,
   onAlertsSent,
+  onPopulate,
+  populating,
 }: {
   findings: Finding[];
   findingsLoading: boolean;
-  findingsError: string | null;
+  findingsEmpty: boolean;
   alerts: AlertLog[];
   alertsLoading: boolean;
   alertsError: string | null;
   onAlertsSent: () => void;
+  onPopulate: () => void;
+  populating: boolean;
 }) {
-  const { partners } = usePartners();
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const [activeTab, setActiveTab] = useState<"findings" | "comms" | "partners">("findings");
+  const [activeTab, setActiveTab] = useState<AdminTab>("findings");
 
   const alertMap = useMemo(() => buildAlertMap(alerts), [alerts]);
 
-  // Build product_id → category map once; shared by Sidebar and applyFilters
-  const productCategoryMap = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const p of partners) {
-      for (const prod of p.products) m.set(prod.product_id, prod.category);
-    }
-    return m;
-  }, [partners]);
-
   const filtered = useMemo(
-    () => sortFindings(applyFilters(findings, filters, productCategoryMap)),
-    [findings, filters, productCategoryMap]
+    () => sortFindings(applyFilters(findings, filters)),
+    [findings, filters]
   );
+
+  const companies = useMemo(() => derivePortfolio(filtered), [filtered]);
+
+  // Regulations are only fetched for their own tab.
+  const {
+    requirements,
+    loading: reqLoading,
+    error: reqError,
+    empty: reqEmpty,
+  } = useRequirements();
+
+  if (findingsEmpty && findings.length === 0) {
+    return (
+      <div className="app-body">
+        <main className="main-content">
+          <EmptyStore onPopulate={onPopulate} busy={populating} />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <>
-      {findingsError && (
-        <div className="warning-banner">
-          Assessment service unavailable — {findingsError}
-        </div>
-      )}
-      <div className="app-body">
-        <Sidebar findings={findings} partners={partners} filters={filters} onChange={setFilters} />
+      <FilterBar findings={findings} filters={filters} onChange={setFilters} />
 
+      <div className="app-body">
         <main className="main-content">
-          {/* Tab bar */}
-          <div className="tab-bar">
-            <button
-              className={`tab-btn ${activeTab === "findings" ? "tab-active" : ""}`}
-              onClick={() => setActiveTab("findings")}
-            >
-              All Findings
-            </button>
-            <button
-              className={`tab-btn ${activeTab === "comms" ? "tab-active" : ""}`}
-              onClick={() => setActiveTab("comms")}
-            >
-              Communication Tracker
-            </button>
-            <button
-              className={`tab-btn ${activeTab === "partners" ? "tab-active" : ""}`}
-              onClick={() => setActiveTab("partners")}
-            >
-              Partner Portfolio
-            </button>
+          {/* Tabs on the left, live counts on the right */}
+          <div className="content-head">
+            <div className="tab-bar">
+              <button
+                className={`tab-btn ${activeTab === "findings" ? "tab-active" : ""}`}
+                onClick={() => setActiveTab("findings")}
+              >
+                All Findings
+              </button>
+              <button
+                className={`tab-btn ${activeTab === "comms" ? "tab-active" : ""}`}
+                onClick={() => setActiveTab("comms")}
+              >
+                Communication Tracker
+              </button>
+              <button
+                className={`tab-btn ${activeTab === "partners" ? "tab-active" : ""}`}
+                onClick={() => setActiveTab("partners")}
+              >
+                Partner Portfolio
+              </button>
+              <button
+                className={`tab-btn ${activeTab === "regulations" ? "tab-active" : ""}`}
+                onClick={() => setActiveTab("regulations")}
+              >
+                Regulations
+              </button>
+            </div>
+
+            <StatStrip findings={filtered} />
           </div>
 
           {findingsLoading && findings.length === 0 ? (
             <div className="loading-state">Loading findings…</div>
           ) : activeTab === "findings" ? (
             <>
-              <FindingsTable
-                findings={filtered}
-                alertMap={alertMap}
-                selectedId={null}
-                onSelect={() => {}}
-                partners={partners}
-              />
+              <FindingsTable findings={filtered} alertMap={alertMap} />
               <AuditTrail
                 alerts={alerts}
                 loading={alertsLoading}
@@ -140,8 +178,16 @@ function AdminLayout({
               alertMap={alertMap}
               onAlertsSent={onAlertsSent}
             />
+          ) : activeTab === "partners" ? (
+            <PartnerPortfolio companies={companies} />
           ) : (
-            <AdminPartnersTable partners={partners} />
+            <RegulationsTable
+              requirements={requirements}
+              loading={reqLoading}
+              error={reqError}
+              empty={reqEmpty}
+              onPopulate={onPopulate}
+            />
           )}
         </main>
       </div>
@@ -152,60 +198,30 @@ function AdminLayout({
 // ─── Customer layout ──────────────────────────────────────────────────────────
 
 function CustomerLayout({
-  findings,
-  findingsLoading,
-  findingsError,
+  company,
+  loading,
   alerts,
-  partnerId,
 }: {
-  findings: Finding[];
-  findingsLoading: boolean;
-  findingsError: string | null;
+  company: PortfolioCompany | undefined;
+  loading: boolean;
   alerts: AlertLog[];
-  partnerId: string;
 }) {
-  const { partnerMap } = usePartners();
-  const partner = partnerMap.get(partnerId);
-
-  // Hard-filter: only this customer's data
-  const ownFindings = useMemo(
-    () => sortFindings(findings.filter((f) => f.partner_id === partnerId)),
-    [findings, partnerId]
-  );
-
   const alertMap = useMemo(() => buildAlertMap(alerts), [alerts]);
 
-  if (!partner) {
-    return (
-      <div className="app-body customer-body">
-        <main className="main-content main-content-full">
-          <div className="loading-state">Partner data not found for {partnerId}.</div>
-        </main>
-      </div>
-    );
-  }
-
   return (
-    <>
-      {findingsError && (
-        <div className="warning-banner">
-          Service temporarily unavailable — {findingsError}
-        </div>
-      )}
-      <div className="app-body customer-body">
-        <main className="main-content main-content-full">
-          {findingsLoading && ownFindings.length === 0 ? (
-            <div className="loading-state">Loading your compliance data…</div>
-          ) : (
-            <CustomerView
-              partner={partner}
-              findings={ownFindings}
-              alertMap={alertMap}
-            />
-          )}
-        </main>
-      </div>
-    </>
+    <div className="app-body customer-body">
+      <main className="main-content main-content-full">
+        {loading && !company ? (
+          <div className="loading-state">Loading your compliance data…</div>
+        ) : !company ? (
+          <div className="empty-state">
+            No open compliance findings for your account.
+          </div>
+        ) : (
+          <CustomerView company={company} alertMap={alertMap} />
+        )}
+      </main>
+    </div>
   );
 }
 
@@ -218,6 +234,7 @@ export function App() {
     findings,
     loading: findingsLoading,
     error: findingsError,
+    empty: findingsEmpty,
     refresh,
     lastFetched,
     applyFindings,
@@ -230,60 +247,113 @@ export function App() {
     refresh: refreshAlerts,
   } = useAlerts();
 
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [populating, setPopulating] = useState(false);
+
+  const pushToast = useCallback((kind: ToastKind, text: string) => {
+    setToast({ id: Date.now(), kind, text });
+  }, []);
+  const dismissToast = useCallback(() => setToast(null), []);
+
   function handleRefresh() {
     refresh();
     refreshAlerts();
   }
 
-  // Send a single test email via the alerting service (defaults to configured inbox).
+  // The whole portfolio, derived from live findings.
+  const portfolio = useMemo(() => derivePortfolio(findings), [findings]);
+
+  const sessions = useMemo(
+    () =>
+      buildSessionOptions(
+        portfolio.map((c) => ({ partnerId: c.partnerId, company: c.company }))
+      ),
+    [portfolio]
+  );
+
+  // Send a single test email via the alerting service.
   async function handleTestEmail(): Promise<string> {
     const d = await sendTestEmail();
     return `Test email → ${d.to}: ${d.status}`;
   }
 
-  // Live-refresh laws → re-assess → email summary, and update the table in place.
-  async function handleRefreshAll(): Promise<string> {
-    const data = await refreshAll();
-    applyFindings(data.findings);
-    refreshAlerts();
-    return `Refreshed ${data.findings_count} findings from ${data.requirements_count} requirements · emailed ${data.email.to}: ${data.email.status}`;
-  }
+  /**
+   * Notify all — re-runs the whole backend pipeline (live EUR-Lex fetch →
+   * re-assess → persist → notify) and updates the table from the response.
+   */
+  const handleNotifyAll = useCallback(async (): Promise<string> => {
+    setPopulating(true);
+    try {
+      const data = await notifyAll();
+      applyFindings(data.findings);
+      refreshAlerts();
+      return (
+        `Notified ${data.findings_count} finding${data.findings_count !== 1 ? "s" : ""} ` +
+        `from ${data.requirements_count} regulations · ${data.email.to}: ${data.email.status}`
+      );
+    } finally {
+      setPopulating(false);
+    }
+  }, [applyFindings, refreshAlerts]);
 
-  // Count used in the header
+  /** Same pipeline run, but driven from an empty state instead of the header. */
+  const handlePopulate = useCallback(() => {
+    handleNotifyAll()
+      .then((msg) => pushToast("success", msg))
+      .catch((err: unknown) =>
+        pushToast("error", err instanceof Error ? err.message : "Refresh failed.")
+      );
+  }, [handleNotifyAll, pushToast]);
+
+  const customerCompany =
+    session.partnerId != null
+      ? portfolio.find((c) => c.partnerId === session.partnerId)
+      : undefined;
+
   const headerCount =
     session.role === "admin"
       ? findings.length
-      : findings.filter((f) => f.partner_id === session.partnerId).length;
+      : customerCompany?.findingCount ?? 0;
 
   return (
     <div className="app-root">
       <Header
         onRefresh={handleRefresh}
         onTestEmail={handleTestEmail}
-        onRefreshAll={handleRefreshAll}
+        onNotifyAll={handleNotifyAll}
         lastFetched={lastFetched}
         findingCount={headerCount}
+        sessions={sessions}
+        onToast={pushToast}
       />
+
+      {findingsError && (
+        <div className="warning-banner">
+          Assessment service unavailable — {findingsError}
+        </div>
+      )}
 
       {session.role === "admin" ? (
         <AdminLayout
           findings={findings}
           findingsLoading={findingsLoading}
-          findingsError={findingsError}
+          findingsEmpty={findingsEmpty}
           alerts={alerts}
           alertsLoading={alertsLoading}
           alertsError={alertsError}
           onAlertsSent={refreshAlerts}
+          onPopulate={handlePopulate}
+          populating={populating}
         />
       ) : (
         <CustomerLayout
-          findings={findings}
-          findingsLoading={findingsLoading}
-          findingsError={findingsError}
+          company={customerCompany}
+          loading={findingsLoading}
           alerts={alerts}
-          partnerId={session.partnerId ?? "P001"}
         />
       )}
+
+      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

@@ -1,16 +1,11 @@
 import { useState, useMemo } from "react";
 import type { Finding, AlertLog, Severity } from "../types";
-import { SEVERITY_COLORS, SEVERITY_BG, SEVERITY_ORDER, alertStatusDisplay } from "../types";
-import type { Partner } from "../data/partners.types";
+import { SEVERITY_COLORS, SEVERITY_BG, alertStatusDisplay } from "../types";
+import { derivePortfolio, isOverdue, severityLabel } from "../portfolio";
+import type { PortfolioCompany, PortfolioProduct } from "../portfolio";
 import { RowDetail } from "./RowDetail";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const TODAY = new Date().toISOString().slice(0, 10);
-
-function isOverdue(deadline: string | null): boolean {
-  return !!deadline && deadline < TODAY;
-}
 
 function SeverityBadge({ severity }: { severity: Severity }) {
   return (
@@ -32,96 +27,12 @@ function SeverityBadge({ severity }: { severity: Severity }) {
   );
 }
 
-// ─── Data model ───────────────────────────────────────────────────────────────
-
-interface ProductGroup {
-  productId: string;
-  productName: string;
-  category: string | undefined;
-  findings: Finding[]; // ≥1 guaranteed
-  worstSeverity: number;
-}
-
-interface CompanyGroup {
-  partnerId: string;
-  company: string;
-  products: ProductGroup[]; // only products that have ≥1 finding
-  worstSeverity: number;
-  totalFindings: number;
-}
-
-function buildGroups(
-  findings: Finding[],
-  categoryMap: Map<string, string>
-): CompanyGroup[] {
-  // company groups
-  const companyMap = new Map<string, CompanyGroup>();
-
-  for (const f of findings) {
-    let cg = companyMap.get(f.partner_id);
-    if (!cg) {
-      cg = {
-        partnerId: f.partner_id,
-        company: f.company,
-        products: [],
-        worstSeverity: 99,
-        totalFindings: 0,
-      };
-      companyMap.set(f.partner_id, cg);
-    }
-
-    // find or create the product subgroup
-    let pg = cg.products.find((p) => p.productId === f.product_id);
-    if (!pg) {
-      pg = {
-        productId: f.product_id,
-        productName: f.product,
-        category: categoryMap.get(f.product_id),
-        findings: [],
-        worstSeverity: 99,
-      };
-      cg.products.push(pg);
-    }
-
-    pg.findings.push(f);
-
-    const sev = SEVERITY_ORDER[f.severity] ?? 99;
-    if (sev < pg.worstSeverity) pg.worstSeverity = sev;
-    if (sev < cg.worstSeverity) cg.worstSeverity = sev;
-    cg.totalFindings++;
-  }
-
-  // sort products within each company by worst severity then product name
-  for (const cg of companyMap.values()) {
-    cg.products.sort(
-      (a, b) =>
-        a.worstSeverity - b.worstSeverity ||
-        a.productName.localeCompare(b.productName)
-    );
-    // sort findings within each product by deadline then severity
-    for (const pg of cg.products) {
-      pg.findings.sort((a, b) => {
-        const da = a.deadline ?? "9999-12-31";
-        const db = b.deadline ?? "9999-12-31";
-        if (da !== db) return da < db ? -1 : 1;
-        return (SEVERITY_ORDER[a.severity] ?? 99) - (SEVERITY_ORDER[b.severity] ?? 99);
-      });
-    }
-  }
-
-  // sort companies by worst severity then name
-  return [...companyMap.values()].sort(
-    (a, b) =>
-      a.worstSeverity - b.worstSeverity ||
-      a.company.localeCompare(b.company)
-  );
-}
-
-const SEVERITY_LABELS: Severity[] = ["high", "medium", "low"];
+/** Number of columns in the table — every colSpan below must match. */
+const COLS = 8;
 
 // ─── Product sub-group rows ───────────────────────────────────────────────────
 
-/** Shared cells for the gap data columns (cols 4-9). */
+/** Shared cells for the gap data columns. */
 function FindingDataCells({
   f,
   alertMap,
@@ -156,6 +67,7 @@ function FindingDataCells({
           rel="noreferrer"
           onClick={(e) => e.stopPropagation()}
           className="source-link"
+          title={f.source_url}
         >
           Source ↗
         </a>
@@ -182,13 +94,11 @@ function ProductRows({
   selectedId,
   onSelect,
 }: {
-  pg: ProductGroup;
+  pg: PortfolioProduct;
   alertMap: Map<string, AlertLog>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }) {
-  const worstLabel: Severity = SEVERITY_LABELS[pg.worstSeverity] ?? "low";
-
   // ── Single finding: merge product header + finding into one row ──────────
   if (pg.findings.length === 1) {
     const f = pg.findings[0]!;
@@ -196,47 +106,34 @@ function ProductRows({
     const isSelected = selectedId === rowId;
     return (
       <tr
-        key={rowId}
         className={`finding-row ft-finding-row ft-merged-row ${isSelected ? "row-selected" : ""}`}
         onClick={() => onSelect(isSelected ? null : rowId)}
       >
-        {/* Product info — spans cols 1+2 (Company/Product columns) */}
+        {/* Product info — spans the Company/Product columns */}
         <td className="ft-product-cell ft-merged-product" colSpan={2}>
           <span className="ct-tree-indent" aria-hidden="true">│&nbsp;&nbsp;</span>
           <span className="ct-node-icon" aria-hidden="true">├─ </span>
-          <span className="ft-product-name">{pg.productName}</span>
+          <span className="ft-product-name">{pg.product}</span>
           <span className="product-id">{pg.productId}</span>
         </td>
-        {/* Category */}
-        <td>
-          {pg.category && (
-            <span className="apt-category">{pg.category}</span>
-          )}
-        </td>
-        {/* Gap / Deadline / Severity / Regulation / Source / Alert */}
         <FindingDataCells f={f} alertMap={alertMap} />
       </tr>
     );
   }
 
-  // ── Multiple findings: keep separate product header + indented leaf rows ─
+  // ── Multiple findings: product header + indented leaf rows ───────────────
   return (
     <>
       <tr className="ft-product-row">
-        <td colSpan={9} className="ft-product-cell">
+        <td colSpan={COLS} className="ft-product-cell">
           <span className="ct-tree-indent" aria-hidden="true">│&nbsp;&nbsp;</span>
           <span className="ct-node-icon" aria-hidden="true">├─ </span>
-          <span className="ft-product-name">{pg.productName}</span>
+          <span className="ft-product-name">{pg.product}</span>
           <span className="product-id">{pg.productId}</span>
-          {pg.category && (
-            <span className="apt-category ft-category-tag">{pg.category}</span>
-          )}
           <span className="ft-product-sev">
-            <SeverityBadge severity={worstLabel} />
+            <SeverityBadge severity={severityLabel(pg.worstSeverity)} />
           </span>
-          <span className="ft-finding-count">
-            {pg.findings.length} findings
-          </span>
+          <span className="ft-finding-count">{pg.findings.length} findings</span>
         </td>
       </tr>
 
@@ -250,7 +147,6 @@ function ProductRows({
             onClick={() => onSelect(isSelected ? null : rowId)}
           >
             <td className="ft-indent-cell" />
-            <td />
             <td />
             <FindingDataCells f={f} alertMap={alertMap} />
           </tr>
@@ -270,15 +166,13 @@ function CompanyGroupSection({
   isOpen,
   onToggle,
 }: {
-  cg: CompanyGroup;
+  cg: PortfolioCompany;
   alertMap: Map<string, AlertLog>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   isOpen: boolean;
   onToggle: () => void;
 }) {
-  const worstLabel: Severity = SEVERITY_LABELS[cg.worstSeverity] ?? "low";
-
   // find the selected finding so we can render RowDetail inline
   const selectedFinding = useMemo<Finding | undefined>(() => {
     if (!selectedId) return undefined;
@@ -294,23 +188,22 @@ function CompanyGroupSection({
   return (
     <>
       {/* ── Company header row ── */}
-      <tr
-        className="ct-company-row"
-        onClick={onToggle}
-        aria-expanded={isOpen}
-      >
-        <td colSpan={9} className="ct-company-cell">
+      <tr className="ct-company-row" onClick={onToggle} aria-expanded={isOpen}>
+        <td colSpan={COLS} className="ct-company-cell">
           <span className="ct-tree-toggle">{isOpen ? "▾" : "▸"}</span>
           <span className="ct-company-name">{cg.company}</span>
           <span className="ct-company-id">{cg.partnerId}</span>
           <span className="ct-group-badges">
-            <SeverityBadge severity={worstLabel} />
+            <SeverityBadge severity={severityLabel(cg.worstSeverity)} />
             <span className="ct-product-count">
               {cg.products.length} product{cg.products.length !== 1 ? "s" : ""}
             </span>
             <span className="ct-product-count">
-              · {cg.totalFindings} finding{cg.totalFindings !== 1 ? "s" : ""}
+              · {cg.findingCount} finding{cg.findingCount !== 1 ? "s" : ""}
             </span>
+            {cg.overdueCount > 0 && (
+              <span className="overdue-tag">{cg.overdueCount} overdue</span>
+            )}
           </span>
         </td>
       </tr>
@@ -330,7 +223,7 @@ function CompanyGroupSection({
       {/* ── RowDetail inline, spans full width below the last product ── */}
       {isOpen && selectedFinding && (
         <tr className="ft-detail-row">
-          <td colSpan={9} className="ft-detail-cell">
+          <td colSpan={COLS} className="ft-detail-cell">
             <RowDetail
               finding={selectedFinding}
               alertEntry={alertMap.get(selectedFinding.product_id)}
@@ -347,45 +240,25 @@ function CompanyGroupSection({
 interface FindingsTableProps {
   findings: Finding[];
   alertMap: Map<string, AlertLog>;
-  /** selectedId is now managed internally; keep prop for compat but ignore it */
-  selectedId: string | null;
-  onSelect: (id: string | null) => void;
-  partners?: Partner[];
 }
 
-export function FindingsTable({
-  findings,
-  alertMap,
-  partners = [],
-}: FindingsTableProps) {
+export function FindingsTable({ findings, alertMap }: FindingsTableProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [openCompanies, setOpenCompanies] = useState<Set<string>>(
-    () => new Set()
-  );
+  const [openCompanies, setOpenCompanies] = useState<Set<string>>(() => new Set());
 
-  // category map
-  const categoryMap = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const p of partners) {
-      for (const prod of p.products) m.set(prod.product_id, prod.category);
-    }
-    return m;
-  }, [partners]);
-
-  const groups = useMemo(
-    () => buildGroups(findings, categoryMap),
-    [findings, categoryMap]
-  );
+  const groups = useMemo(() => derivePortfolio(findings), [findings]);
 
   function toggleCompany(partnerId: string) {
     setOpenCompanies((prev) => {
       const next = new Set(prev);
-      next.has(partnerId) ? next.delete(partnerId) : next.add(partnerId);
+      if (next.has(partnerId)) next.delete(partnerId);
+      else next.add(partnerId);
       return next;
     });
   }
 
-  const allOpen = groups.length > 0 && groups.every((g) => openCompanies.has(g.partnerId));
+  const allOpen =
+    groups.length > 0 && groups.every((g) => openCompanies.has(g.partnerId));
 
   function expandAll() {
     setOpenCompanies(new Set(groups.map((g) => g.partnerId)));
@@ -396,9 +269,7 @@ export function FindingsTable({
   }
 
   if (groups.length === 0) {
-    return (
-      <div className="empty-state">No findings match the current filters.</div>
-    );
+    return <div className="empty-state">No findings match the current filters.</div>;
   }
 
   return (
@@ -421,7 +292,6 @@ export function FindingsTable({
             <tr>
               <th>Company / Product</th>
               <th>{/* product name — merged into company col */}</th>
-              <th>Category</th>
               <th>Gap</th>
               <th>Deadline</th>
               <th>Severity</th>

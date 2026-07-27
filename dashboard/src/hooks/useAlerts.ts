@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { fetchAlerts } from "../api";
+import { fetchAlerts, isEmptyStoreError } from "../api";
+import { POLL_MS } from "../config";
 import type { AlertLog } from "../types";
-
-const POLL_MS = 30_000;
 
 export interface UseAlertsResult {
   alerts: AlertLog[];
@@ -23,14 +22,19 @@ export function useAlerts(): UseAlertsResult {
     let cancelled = false;
     fetchAlerts()
       .then((data) => {
-        if (!cancelled) {
-          setAlerts(data);
-          setError(null);
-        }
+        if (cancelled) return;
+        setAlerts(data);
+        setError(null);
       })
       .catch((err: unknown) => {
-        if (!cancelled)
+        if (cancelled) return;
+        // Nothing dispatched yet is an empty log, not an error.
+        if (isEmptyStoreError(err)) {
+          setAlerts([]);
+          setError(null);
+        } else {
           setError(err instanceof Error ? err.message : "Failed to load alerts");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

@@ -384,7 +384,7 @@ export function CommunicationTracker({
     }
   }
 
-  async function handleNotifyAll() {
+  async function handleDispatchAll() {
     setDispatching(true);
     setNotice(null);
     try {
@@ -447,13 +447,22 @@ export function CommunicationTracker({
           </span>
         )}
         <div className="ct-expand-btns">
+          {/* Distinct from the header's "Notify all": this only dispatches
+              alerts for the findings already stored — it does not re-run the
+              extraction/assessment pipeline. */}
           <button
             className="btn-refresh"
-            onClick={handleNotifyAll}
+            onClick={handleDispatchAll}
             disabled={dispatching}
-            title="Run /dispatch — send an alert for every current finding"
+            title="Run /dispatch — send an alert for every current finding (no re-assessment)"
           >
-            {dispatching ? "Notifying…" : "Notify all"}
+            {dispatching ? (
+              <>
+                <span className="spinner" aria-hidden="true" /> Sending…
+              </>
+            ) : (
+              "✉ Send all alerts"
+            )}
           </button>
           <button className="btn-clear" onClick={allOpen ? collapseAll : expandAll}>
             {allOpen ? "Collapse all" : "Expand all"}

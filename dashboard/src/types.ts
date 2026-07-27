@@ -19,10 +19,13 @@ export type AlertChannel = "email" | "sms" | "whatsapp";
 export type AlertStatus = "sent" | "simulated" | "failed";
 export type ChangeType = "new" | "amendment" | "correction";
 
+/** Mirrors the extraction service's regulation_family enum. */
 export type RegulationFamily =
   | "rohs" | "reach" | "weee" | "battery" | "ppwr" | "gpsr" | "red" | "espr"
-  | "toy_safety" | "mdr" | "pops" | "epr" | "energy_label" | "ecodesign"
-  | "cbam" | "f_gas" | "eudr" | "food_contact" | "clp" | "other";
+  | "toy_safety" | "mdr" | "pops" | "epr" | "epr_packaging" | "energy_label"
+  | "emc" | "lvd" | "machinery" | "atex" | "chemical_safety" | "cybersecurity"
+  | "ai_act" | "cyber_resilience" | "data_act" | "nis2" | "product_liability"
+  | "data_protection" | "other";
 
 export interface AlertEmbed {
   channel: AlertChannel;
